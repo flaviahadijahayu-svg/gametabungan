@@ -1,0 +1,506 @@
+import React, { useState, useEffect, useRef } from 'react';
+
+// --- Constants & Data ---
+const GAME_LENGTH = 60; // 60 months = 5 years
+const WIN_GOAL = 250000000; // 250 Juta
+const BANKRUPT_DEBT = 100000000; // 100 Juta debt = lose
+
+const STARTING_STATS = {
+  month: 1,
+  cash: 5000000,
+  investments: 0,
+  debt: 2000000, // Starting with some paylater/credit card debt
+  income: 7000000,
+  expenses: 4500000,
+};
+
+const RANDOM_EVENTS = [
+  {
+    id: 'kondangan',
+    title: 'Musim Nikah!',
+    description: 'Bulan ini ada 3 undangan pernikahan teman dari kantor dan sekolah. Dompet mulai menangis.',
+    type: 'choice',
+    choices: [
+      { text: 'Datang & Nyumbang Normal (Rp 1.000.000)', effect: { cash: -1000000 } },
+      { text: 'Nyumbang Minimalis & Titip Amplop (Rp 400.000)', effect: { cash: -400000, log: 'Teman-teman sedikit membicarakanmu, tapi dompet aman.' } },
+    ]
+  },
+  {
+    id: 'gadget_baru',
+    title: 'Godaan Gadget Keluaran Terbaru',
+    description: 'HP impianmu baru saja rilis. Ada promo cicilan 0% (katanya), tapi ada biaya admin tersembunyi.',
+    type: 'choice',
+    choices: [
+      { text: 'Ambil Cicilan! (Utang +Rp 15.000.000)', effect: { debt: 15000000, log: 'Kamu membeli HP baru dengan Paylater. Utangmu bertambah drastis!' } },
+      { text: 'Tahan Diri. HP lama masih nyala.', effect: { log: 'Kamu berhasil menahan godaan konsumtif.' } },
+    ]
+  },
+  {
+    id: 'sakit',
+    title: 'Tumbang Karena Begadang',
+    description: 'Karena terlalu lelah bekerja, kamu terkena tipus dan harus dirawat.',
+    type: 'forced',
+    effect: { cash: -3500000, log: 'Biaya rumah sakit memakan biaya Rp 3.500.000. Ingat, kesehatan itu mahal!' },
+    buttonText: 'Bayar Tagihan RS'
+  },
+  {
+    id: 'bonus_tahunan',
+    title: 'Bonus Tahunan Cair!',
+    description: 'Kerja kerasmu diapresiasi perusahaan. Kamu mendapatkan bonus.',
+    type: 'forced',
+    effect: { cash: 5000000, log: 'Bonus sebesar Rp 5.000.000 masuk ke rekening!' },
+    buttonText: 'Alhamdulillah'
+  },
+  {
+    id: 'servis_kendaraan',
+    title: 'Kendaraan Ngadat',
+    description: 'Motor/Mobil kamu tiba-tiba mogok di jalan dan butuh turun mesin atau ganti sparepart mahal.',
+    type: 'forced',
+    effect: { cash: -2000000, log: 'Terpaksa keluar Rp 2.000.000 untuk servis kendaraan.' },
+    buttonText: 'Bayar Bengkel'
+  },
+  {
+    id: 'promosi',
+    title: 'Promosi Jabatan!',
+    description: 'Kamu naik jabatan! Gajimu naik 20%, tapi pergaulan baru membuat pengeluaran tetapmu juga naik 10%.',
+    type: 'forced',
+    effect: { incomeMultiplier: 1.2, expenseMultiplier: 1.1, log: 'Gaji dan pengeluaran tetapmu meningkat karena penyesuaian gaya hidup.' },
+    buttonText: 'Terima Jabatan'
+  },
+  {
+    id: 'teman_pinjam',
+    title: '"Bro, Pinjam Dulu Seratus..."',
+    description: 'Teman lamamu tiba-tiba chat meminjam uang Rp 2.000.000 untuk "kebutuhan mendesak".',
+    type: 'choice',
+    choices: [
+      { text: 'Pinjamkan (Kas -Rp 2.000.000)', effect: { cash: -2000000, log: 'Uangmu berkurang. Entah kapan akan dikembalikan.' } },
+      { text: 'Tolak Halus', effect: { log: 'Kamu menolak meminjamkan uang demi menjaga arus kas pribadimu.' } },
+    ]
+  },
+  {
+    id: 'pasar_saham_bull',
+    title: 'Pasar Saham Sedang Bullish!',
+    description: 'Kondisi makro ekonomi sangat baik, nilai investasimu melonjak!',
+    type: 'forced',
+    effect: { investMultiplier: 1.15, log: 'Nilai investasimu tiba-tiba naik 15% bulan ini!' },
+    buttonText: 'Cek Portofolio'
+  },
+  {
+    id: 'inflasi_naik',
+    title: 'Kenaikan Harga Bahan Pokok',
+    description: 'Inflasi sedang tinggi. Harga bensin dan bahan makanan naik tajam.',
+    type: 'forced',
+    effect: { expenseMultiplier: 1.05, log: 'Pengeluaran tetapmu naik 5% bulan ini karena inflasi.' },
+    buttonText: 'Pusing, tapi harus bayar'
+  }
+];
+
+// --- Helper Functions ---
+const formatRupiah = (number) => {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0
+  }).format(number);
+};
+
+// --- Main Application ---
+export default function App() {
+  const [gameState, setGameState] = useState('START'); // START, PLAYING, GAMEOVER
+  const [stats, setStats] = useState(STARTING_STATS);
+  const [logs, setLogs] = useState([{ month: 0, msg: 'Simulasi dimulai. Kelola uangmu dengan bijak!' }]);
+  const [currentEvent, setCurrentEvent] = useState(null);
+  const [endReason, setEndReason] = useState('');
+  
+  // Forms state
+  const [actionAmount, setActionAmount] = useState('');
+
+  const scrollRef = useRef(null);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [logs]);
+
+  const addLog = (msg, month = stats.month) => {
+    setLogs(prev => [...prev, { month, msg }]);
+  };
+
+  const startGame = () => {
+    setStats(STARTING_STATS);
+    setLogs([{ month: 0, msg: 'Selamat datang di dunia nyata. Mulai sisihkan pendapatanmu!' }]);
+    setGameState('PLAYING');
+    setCurrentEvent(null);
+    setEndReason('');
+  };
+
+  const checkEndGame = (currentStats) => {
+    const netWorth = currentStats.cash + currentStats.investments - currentStats.debt;
+    if (currentStats.debt >= BANKRUPT_DEBT) {
+      setEndReason('BANGKRUT! Utangmu menumpuk tak terkendali hingga lebih dari Rp 100 Juta. Collector mulai mencarimu.');
+      setGameState('GAMEOVER');
+      return true;
+    }
+    if (currentStats.month > GAME_LENGTH) {
+      if (netWorth >= WIN_GOAL) {
+        setEndReason(`MENANG! Kamu berhasil mencapai kebebasan finansial dasar dengan Net Worth ${formatRupiah(netWorth)}! Selamat!`);
+      } else {
+        setEndReason(`WAKTU HABIS! 5 tahun berlalu. Net Worth kamu hanya ${formatRupiah(netWorth)}. Kamu belum mencapai target Rp 250 Juta. Belajar investasi lebih agresif dan tekan utang konsumtif!`);
+      }
+      setGameState('GAMEOVER');
+      return true;
+    }
+    return false;
+  };
+
+  const processNextMonth = () => {
+    let newStats = { ...stats };
+    let monthLogs = [];
+
+    // 1. Pay Expenses & Receive Income
+    let netCashflow = newStats.income - newStats.expenses;
+    newStats.cash += netCashflow;
+    monthLogs.push(`Menerima gaji bersih & membayar tagihan rutin. Arus kas: ${netCashflow >= 0 ? '+' : ''}${formatRupiah(netCashflow)}`);
+
+    // 2. Debt Interest (Mengerikan! 3% per month = ~36% per year typical of bad paylater/CC)
+    if (newStats.debt > 0) {
+      const interest = Math.floor(newStats.debt * 0.03);
+      newStats.debt += interest;
+      monthLogs.push(`Bunga utang pinjaman/paylater memotong Rp ${formatRupiah(interest)} (Utang bertambah).`);
+    }
+
+    // 3. Investment Returns (Fluctuating: -2% to +4% monthly)
+    if (newStats.investments > 0) {
+      const invReturnPercent = (Math.random() * 0.06) - 0.02; 
+      const returnAmount = Math.floor(newStats.investments * invReturnPercent);
+      newStats.investments += returnAmount;
+      if (returnAmount >= 0) {
+        monthLogs.push(`Investasi untung ${formatRupiah(returnAmount)} bulan ini.`);
+      } else {
+        monthLogs.push(`Pasar sedang merah, investasi turun ${formatRupiah(Math.abs(returnAmount))}.`);
+      }
+    }
+
+    // 4. Force into debt if cash < 0
+    if (newStats.cash < 0) {
+      newStats.debt += Math.abs(newStats.cash);
+      monthLogs.push(`Kas minus! Kamu terpaksa gesek kartu kredit/utang sebesar ${formatRupiah(Math.abs(newStats.cash))} untuk menutupi biaya hidup.`);
+      newStats.cash = 0;
+    }
+
+    // Update month
+    newStats.month += 1;
+
+    // Trigger Random Event? (30% chance each month)
+    let triggeredEvent = null;
+    if (Math.random() < 0.3) {
+      triggeredEvent = RANDOM_EVENTS[Math.floor(Math.random() * RANDOM_EVENTS.length)];
+    }
+
+    // Apply states
+    setStats(newStats);
+    monthLogs.forEach(msg => addLog(msg, newStats.month - 1));
+
+    if (checkEndGame(newStats)) return;
+
+    if (triggeredEvent) {
+      setCurrentEvent(triggeredEvent);
+    }
+  };
+
+  const handleEventChoice = (effect) => {
+    let newStats = { ...stats };
+    
+    if (effect.cash) newStats.cash += effect.cash;
+    if (effect.debt) newStats.debt += effect.debt;
+    if (effect.incomeMultiplier) newStats.income = Math.floor(newStats.income * effect.incomeMultiplier);
+    if (effect.expenseMultiplier) newStats.expenses = Math.floor(newStats.expenses * effect.expenseMultiplier);
+    if (effect.investMultiplier) newStats.investments = Math.floor(newStats.investments * effect.investMultiplier);
+
+    // Re-check bankruptcy in case event caused it
+    if (newStats.cash < 0) {
+      newStats.debt += Math.abs(newStats.cash);
+      newStats.cash = 0;
+    }
+
+    if (effect.log) {
+      addLog(`[EVENT] ${effect.log}`, newStats.month);
+    }
+
+    setStats(newStats);
+    setCurrentEvent(null);
+    checkEndGame(newStats);
+  };
+
+  const handleAction = (type) => {
+    const amount = parseInt(actionAmount);
+    if (isNaN(amount) || amount <= 0) {
+      alert("Masukkan nominal yang valid!");
+      return;
+    }
+
+    let newStats = { ...stats };
+    let success = false;
+
+    if (type === 'INVEST') {
+      if (newStats.cash >= amount) {
+        newStats.cash -= amount;
+        newStats.investments += amount;
+        addLog(`Kamu memindahkan ${formatRupiah(amount)} ke portofolio investasi.`);
+        success = true;
+      } else {
+        alert("Kas tidak cukup untuk investasi sebesar ini!");
+      }
+    } else if (type === 'PAY_DEBT') {
+      if (newStats.cash >= amount) {
+        let actualPayment = amount;
+        if (amount > newStats.debt) actualPayment = newStats.debt; // Don't overpay
+        
+        newStats.cash -= actualPayment;
+        newStats.debt -= actualPayment;
+        addLog(`Kamu melunasi utang sebesar ${formatRupiah(actualPayment)}.`);
+        success = true;
+      } else {
+         alert("Kas tidak cukup untuk membayar utang sebesar ini!");
+      }
+    } else if (type === 'WITHDRAW') {
+      if (newStats.investments >= amount) {
+        newStats.investments -= amount;
+        newStats.cash += amount;
+        addLog(`Kamu mencairkan investasi sebesar ${formatRupiah(amount)}.`);
+        success = true;
+      } else {
+         alert("Saldo investasi tidak mencukupi!");
+      }
+    }
+
+    if (success) {
+      setStats(newStats);
+      setActionAmount('');
+    }
+  };
+
+
+  // --- UI Components ---
+  const netWorth = stats.cash + stats.investments - stats.debt;
+
+  if (gameState === 'START') {
+    return (
+      <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col items-center justify-center p-6 font-sans">
+        <div className="max-w-xl text-center space-y-6 bg-slate-800 p-10 rounded-2xl shadow-2xl border border-slate-700">
+          <h1 className="text-4xl font-bold text-emerald-400 mb-2">Simulasi Merdeka Finansial</h1>
+          <p className="text-slate-300 text-lg">
+            Kehidupan orang dewasa itu penuh jebakan finansial. Gajimu mungkin cukup, tapi apakah kamu bisa melawan gaya hidup, cicilan paylater, dan inflasi?
+          </p>
+          <div className="bg-slate-700/50 p-4 rounded-lg text-left space-y-2 text-sm text-slate-200">
+            <p>🎯 <strong>Misi:</strong> Bertahan selama 5 tahun (60 bulan) dan capai Kekayaan Bersih (Net Worth) <strong>Rp 250.000.000</strong>.</p>
+            <p>⚠️ <strong>Bahaya:</strong> Utang bersuku bunga tinggi (3% per bulan!). Jika utang menyentuh Rp 100 Juta, kamu bangkrut.</p>
+            <p>📈 <strong>Kunci:</strong> Sisihkan uang di awal bulan untuk investasi, lunasi utang konsumtif secepatnya.</p>
+          </div>
+          <button 
+            onClick={startGame}
+            className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xl transition-all shadow-[0_0_15px_rgba(16,185,129,0.4)]"
+          >
+            Mulai Simulasi
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (gameState === 'GAMEOVER') {
+    const isWin = netWorth >= WIN_GOAL && stats.debt < BANKRUPT_DEBT;
+    return (
+      <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col items-center justify-center p-6 font-sans">
+        <div className="max-w-md w-full text-center space-y-6 bg-slate-800 p-8 rounded-2xl shadow-2xl border border-slate-700">
+          <h1 className={`text-4xl font-bold ${isWin ? 'text-emerald-400' : 'text-red-500'}`}>
+            {isWin ? 'KAMU BERHASIL!' : 'GAME OVER'}
+          </h1>
+          <p className="text-lg text-slate-300">{endReason}</p>
+          
+          <div className="bg-slate-900 p-4 rounded-xl space-y-3">
+            <h3 className="text-xl font-bold border-b border-slate-700 pb-2">Statistik Akhir</h3>
+            <div className="flex justify-between"><span>Bulan Bertahan:</span> <span>{stats.month - 1} / 60</span></div>
+            <div className="flex justify-between"><span>Kas Tersisa:</span> <span>{formatRupiah(stats.cash)}</span></div>
+            <div className="flex justify-between"><span>Investasi:</span> <span className="text-emerald-400">{formatRupiah(stats.investments)}</span></div>
+            <div className="flex justify-between"><span>Sisa Utang:</span> <span className="text-red-400">{formatRupiah(stats.debt)}</span></div>
+            <div className="flex justify-between font-bold text-lg pt-2 border-t border-slate-700">
+              <span>Net Worth:</span> 
+              <span className={netWorth >= 0 ? 'text-emerald-400' : 'text-red-500'}>{formatRupiah(netWorth)}</span>
+            </div>
+          </div>
+
+          <button 
+            onClick={startGame}
+            className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition-all"
+          >
+            Coba Lagi
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-900 text-slate-200 p-2 sm:p-4 md:p-8 font-sans flex justify-center">
+      <div className="max-w-5xl w-full grid grid-cols-1 md:grid-cols-3 gap-6">
+        
+        {/* Left Column: Stats */}
+        <div className="space-y-4 md:col-span-1">
+          {/* Main Dashboard Card */}
+          <div className="bg-slate-800 rounded-2xl p-5 shadow-lg border border-slate-700">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-lg font-bold text-slate-400 uppercase tracking-wider">Status Keuangan</h2>
+              <span className="bg-blue-900/50 text-blue-300 py-1 px-3 rounded-full text-sm font-bold border border-blue-700">
+                Bulan {stats.month} / {GAME_LENGTH}
+              </span>
+            </div>
+
+            <div className="space-y-4">
+              <div className="bg-slate-900 p-3 rounded-xl border border-slate-700">
+                <p className="text-sm text-slate-400 mb-1">Kekayaan Bersih (Net Worth)</p>
+                <p className={`text-2xl font-bold ${netWorth >= 0 ? 'text-emerald-400' : 'text-red-500'}`}>
+                  {formatRupiah(netWorth)}
+                </p>
+                <div className="w-full bg-slate-800 h-2 mt-2 rounded-full overflow-hidden">
+                  <div 
+                    className="bg-emerald-500 h-full transition-all" 
+                    style={{ width: `${Math.min(100, Math.max(0, (netWorth / WIN_GOAL) * 100))}%` }}
+                  ></div>
+                </div>
+                <p className="text-xs text-slate-500 mt-1 text-right">Target: {formatRupiah(WIN_GOAL)}</p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-slate-900 p-3 rounded-xl border border-slate-700">
+                  <p className="text-xs text-slate-400 mb-1">Uang Kas (Cair)</p>
+                  <p className="text-lg font-bold">{formatRupiah(stats.cash)}</p>
+                </div>
+                <div className="bg-slate-900 p-3 rounded-xl border border-slate-700">
+                  <p className="text-xs text-slate-400 mb-1">Portofolio Investasi</p>
+                  <p className="text-lg font-bold text-emerald-400">{formatRupiah(stats.investments)}</p>
+                </div>
+                <div className="bg-slate-900 p-3 rounded-xl border border-slate-700 col-span-2">
+                  <p className="text-xs text-slate-400 mb-1">Utang Berjalan (Bunga 3%/bln)</p>
+                  <p className="text-lg font-bold text-red-400">{formatRupiah(stats.debt)}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Cashflow Card */}
+          <div className="bg-slate-800 rounded-2xl p-5 shadow-lg border border-slate-700">
+             <h2 className="text-sm font-bold text-slate-400 uppercase tracking-wider mb-3">Arus Kas Bulanan</h2>
+             <div className="space-y-2">
+               <div className="flex justify-between text-sm">
+                 <span className="text-slate-400">Gaji/Pendapatan</span>
+                 <span className="text-emerald-400 font-semibold">+{formatRupiah(stats.income)}</span>
+               </div>
+               <div className="flex justify-between text-sm">
+                 <span className="text-slate-400">Pengeluaran Tetap</span>
+                 <span className="text-red-400 font-semibold">-{formatRupiah(stats.expenses)}</span>
+               </div>
+               <div className="flex justify-between text-sm pt-2 border-t border-slate-700 font-bold">
+                 <span>Sisa Bersih/Bulan</span>
+                 <span className={stats.income - stats.expenses >= 0 ? 'text-emerald-400' : 'text-red-400'}>
+                   {formatRupiah(stats.income - stats.expenses)}
+                 </span>
+               </div>
+             </div>
+          </div>
+        </div>
+
+        {/* Right Column: Actions & Logs */}
+        <div className="md:col-span-2 flex flex-col gap-6">
+          
+          {/* Active Event Modal Overlay (Inline) */}
+          {currentEvent && (
+            <div className="bg-amber-900/40 border border-amber-500 rounded-2xl p-6 shadow-xl relative overflow-hidden">
+              <div className="absolute top-0 left-0 w-full h-1 bg-amber-500 animate-pulse"></div>
+              <h2 className="text-2xl font-bold text-amber-400 mb-2 flex items-center gap-2">
+                ⚠️ Kejadian Bulan Ini
+              </h2>
+              <h3 className="text-xl font-bold text-white mb-2">{currentEvent.title}</h3>
+              <p className="text-amber-100/80 mb-6">{currentEvent.description}</p>
+              
+              <div className="space-y-3">
+                {currentEvent.type === 'choice' ? (
+                  currentEvent.choices.map((choice, idx) => (
+                    <button 
+                      key={idx}
+                      onClick={() => handleEventChoice(choice.effect)}
+                      className="w-full bg-slate-800 hover:bg-slate-700 border border-slate-600 text-left p-4 rounded-xl transition-colors font-medium"
+                    >
+                      {choice.text}
+                    </button>
+                  ))
+                ) : (
+                  <button 
+                    onClick={() => handleEventChoice(currentEvent.effect)}
+                    className="w-full bg-amber-600 hover:bg-amber-500 text-white font-bold text-center p-4 rounded-xl transition-colors"
+                  >
+                    {currentEvent.buttonText}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Action Panel (Disabled if event is active) */}
+          <div className={`bg-slate-800 rounded-2xl p-5 shadow-lg border border-slate-700 transition-opacity ${currentEvent ? 'opacity-50 pointer-events-none' : ''}`}>
+            <h2 className="text-lg font-bold text-slate-400 mb-4">Tindakan Bulan Ini</h2>
+            
+            <div className="flex flex-col sm:flex-row gap-4 mb-6">
+              <input 
+                type="number" 
+                placeholder="Nominal (Rp)" 
+                value={actionAmount}
+                onChange={(e) => setActionAmount(e.target.value)}
+                className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 flex-1 text-white focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6">
+              <button onClick={() => handleAction('INVEST')} className="bg-emerald-600 hover:bg-emerald-500 text-white py-3 px-4 rounded-xl font-bold text-sm transition-colors">
+                + Tambah Investasi
+              </button>
+              <button onClick={() => handleAction('PAY_DEBT')} className="bg-blue-600 hover:bg-blue-500 text-white py-3 px-4 rounded-xl font-bold text-sm transition-colors">
+                Lunasi Utang
+              </button>
+              <button onClick={() => handleAction('WITHDRAW')} className="bg-slate-700 hover:bg-slate-600 border border-slate-500 text-white py-3 px-4 rounded-xl font-bold text-sm transition-colors">
+                Cairkan Investasi
+              </button>
+            </div>
+
+            <button 
+              onClick={processNextMonth}
+              className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-lg py-4 rounded-xl transition-all shadow-[0_0_10px_rgba(79,70,229,0.3)]"
+            >
+              Lanjutkan ke Bulan Depan ➔
+            </button>
+          </div>
+
+          {/* Log History */}
+          <div className="bg-slate-800 rounded-2xl shadow-lg border border-slate-700 flex flex-col flex-1 min-h-[250px]">
+             <div className="p-4 border-b border-slate-700 bg-slate-800/50 rounded-t-2xl">
+               <h2 className="text-sm font-bold text-slate-400 uppercase tracking-wider">Jurnal Keuangan Pribadi</h2>
+             </div>
+             <div className="p-4 overflow-y-auto max-h-[300px] flex-1 space-y-3" ref={scrollRef}>
+               {logs.map((log, index) => (
+                 <div key={index} className="flex gap-3 text-sm">
+                   <span className="text-slate-500 font-mono w-14 shrink-0">Bl {log.month.toString().padStart(2, '0')}</span>
+                   <span className={`${log.msg.includes('minus') || log.msg.includes('Utang') || log.msg.includes('turun') ? 'text-red-300' : log.msg.includes('untung') || log.msg.includes('bersih') || log.msg.includes('Investasi') ? 'text-emerald-300' : 'text-slate-300'}`}>
+                     {log.msg}
+                   </span>
+                 </div>
+               ))}
+             </div>
+          </div>
+
+        </div>
+      </div>
+    </div>
+  );
+}
